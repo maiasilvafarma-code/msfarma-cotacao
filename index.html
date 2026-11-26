@@ -201,7 +201,12 @@ td.vd input{width:105px;font-size:12px;}
       <span style="font-size:11px;color:var(--cinza4)">O preço da nota (custo real, com imposto) entra pelo código de barras, marcado como "nota".</span>
     </div>
     <div id="xml-preview" style="margin-bottom:12px"></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <input id="cot-busca" type="search" placeholder="🔎 Buscar produto ou código de barras..." oninput="filtrarCot()" style="flex:1;min-width:220px;padding:9px 10px;border:1px solid #ccc;border-radius:8px;font-size:14px">
+      <span id="cot-cont" style="font-size:12px;color:var(--cinza4)"></span>
+    </div>
     <div class="table-wrap"><div id="tab-cot"></div></div>
+    <div id="cot-mais" style="text-align:center;margin-top:10px"></div>
   </div>
 </div>
 
@@ -774,6 +779,11 @@ async function importarCSV(e){
 }
 
 // ══ COTACAO ══
+// Mostra no máximo COT_LIMITE linhas por vez (a tabela com todos os produtos travava o navegador)
+let COT_LIMITE=50, _cotBuscaTimer=null;
+function semAcento(t){return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();}
+function filtrarCot(){clearTimeout(_cotBuscaTimer);_cotBuscaTimer=setTimeout(function(){COT_LIMITE=50;renderCot();},250);}
+function maisCot(){COT_LIMITE+=50;renderCot();}
 function renderCot(){
   const upEl=document.getElementById('upload-forn'),tabEl=document.getElementById('tab-cot'),avEl=document.getElementById('av');
   if(!(S.fornecedores||[]).length||!(S.produtos||[]).length){upEl.innerHTML='';tabEl.innerHTML='<div class="empty"><div class="ei">📊</div><div class="et">Cadastre fornecedores e produtos primeiro.</div></div>';avEl.innerHTML='';return;}
@@ -786,7 +796,12 @@ function renderCot(){
   avEl.innerHTML=alertas.map(function(a){return'<div class="av-box">⏰ '+a+'</div>';}).join('');
   upEl.innerHTML=(S.fornecedores||[]).map(f=>'<button class="btn btn-outline btn-sm" onclick="abrirUpload(\''+f.id+'\')">📄 PDF/IMG — '+f.nome+'</button>').join('');
   function melhor(pid){var c=S.cotacoes[pid]||{};var min=Infinity,mf=null;fornsOrdenados.forEach(f=>{var v=parseFloat(c[f.id]&&c[f.id].preco);if(!isNaN(v)&&v>0&&v<min){min=v;mf=f.id;}});return mf;}
-  tabEl.innerHTML='<table><thead><tr><th>Produto</th><th>Qtd</th>'+fornsOrdenados.map(f=>'<th class="fh" colspan="4">'+f.nome+'</th>').join('')+'</tr><tr><th></th><th></th>'+fornsOrdenados.map(()=>'<th class="fh" style="font-size:9px">Preco R$</th><th class="fh" style="font-size:9px">Prazo</th><th class="fh" style="font-size:9px">Desc.%</th><th class="fh" style="font-size:9px">Validade</th>').join('')+'</tr></thead><tbody>'+(S.produtos||[]).map(p=>{var mf=melhor(p.id);return'<tr><td class="pn">'+p.nome+'</td><td style="text-align:center;font-family:\'DM Mono\',monospace;font-size:11px">'+p.qtd+'</td>'+fornsOrdenados.map(f=>{var c=(S.cotacoes[p.id]&&S.cotacoes[p.id][f.id])||{};var im=mf===f.id;var venc=vencido(c.validade);var prox=proximo(c.validade);return'<td class="pc '+(im?'mp':'')+'" style="'+(precoVelho(c)?'background:#FEF3C7':'')+'"><input type="number" min="0" step="0.01" value="'+(c.preco||'')+'" placeholder="0,00" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'preco\',this.value)">'+(c.preco&&c.updated_at?'<div style="font-size:9px;line-height:1;color:'+(precoVelho(c)?'#92400E':(c.origem==='nota'?'#1B7A3D':'#999'))+';margin-top:1px">'+rotuloOrigem(c)+(precoVelho(c)?' ⚠':'')+'</div>':'')+'</td><td class="pz"><input type="text" value="'+(c.prazo||'')+'" placeholder="'+((S.fornecedores||[]).find(x=>x.id===f.id)||{}).prazo+'" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'prazo\',this.value)"></td><td class="dc"><input type="number" min="0" max="100" step="0.1" value="'+(c.desconto||'')+'" placeholder="0" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'desconto\',this.value)"></td><td class="vd"><input type="date" value="'+(c.validade||'')+'" style="'+(venc?'border-color:var(--erro);color:var(--erro)':prox?'border-color:var(--alerta);color:#92400E':'')+'" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'validade\',this.value)"></td>';}).join('')+'</tr>';}).join('')+'</tbody></table>';
+  var termo=semAcento((document.getElementById('cot-busca')||{}).value||'').trim();
+  var filtrados=termo?(S.produtos||[]).filter(function(p){return semAcento(p.nome).indexOf(termo)>=0||String(p.codigo||'').indexOf(termo)>=0;}):(S.produtos||[]);
+  var visiveis=filtrados.slice(0,COT_LIMITE);
+  document.getElementById('cot-cont').textContent='Mostrando '+visiveis.length+' de '+filtrados.length+' produtos';
+  document.getElementById('cot-mais').innerHTML=filtrados.length>visiveis.length?'<button class="btn btn-outline btn-sm" onclick="maisCot()">Mostrar mais 50</button>':'';
+  tabEl.innerHTML='<table><thead><tr><th>Produto</th><th>Qtd</th>'+fornsOrdenados.map(f=>'<th class="fh" colspan="4">'+f.nome+'</th>').join('')+'</tr><tr><th></th><th></th>'+fornsOrdenados.map(()=>'<th class="fh" style="font-size:9px">Preco R$</th><th class="fh" style="font-size:9px">Prazo</th><th class="fh" style="font-size:9px">Desc.%</th><th class="fh" style="font-size:9px">Validade</th>').join('')+'</tr></thead><tbody>'+visiveis.map(p=>{var mf=melhor(p.id);return'<tr data-pid="'+p.id+'"><td class="pn">'+p.nome+'</td><td style="text-align:center;font-family:\'DM Mono\',monospace;font-size:11px">'+p.qtd+'</td>'+fornsOrdenados.map(f=>{var c=(S.cotacoes[p.id]&&S.cotacoes[p.id][f.id])||{};var im=mf===f.id;var venc=vencido(c.validade);var prox=proximo(c.validade);return'<td class="pc '+(im?'mp':'')+'" data-fid="'+f.id+'" style="'+(precoVelho(c)?'background:#FEF3C7':'')+'"><input type="number" min="0" step="0.01" value="'+(c.preco||'')+'" placeholder="0,00" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'preco\',this.value)">'+(c.preco&&c.updated_at?'<div style="font-size:9px;line-height:1;color:'+(precoVelho(c)?'#92400E':(c.origem==='nota'?'#1B7A3D':'#999'))+';margin-top:1px">'+rotuloOrigem(c)+(precoVelho(c)?' ⚠':'')+'</div>':'')+'</td><td class="pz"><input type="text" value="'+(c.prazo||'')+'" placeholder="'+((S.fornecedores||[]).find(x=>x.id===f.id)||{}).prazo+'" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'prazo\',this.value)"></td><td class="dc"><input type="number" min="0" max="100" step="0.1" value="'+(c.desconto||'')+'" placeholder="0" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'desconto\',this.value)"></td><td class="vd"><input type="date" value="'+(c.validade||'')+'" style="'+(venc?'border-color:var(--erro);color:var(--erro)':prox?'border-color:var(--alerta);color:#92400E':'')+'" onchange="setC(\''+p.id+'\',\''+f.id+'\',\'validade\',this.value)"></td>';}).join('')+'</tr>';}).join('')+'</tbody></table>';
 }
 
 let saveTimer={};
@@ -795,7 +810,7 @@ function setC(pid,fid,k,v){
   if(!S.cotacoes[pid][fid])S.cotacoes[pid][fid]={};
   S.cotacoes[pid][fid][k]=v;
   S.cotacoes[pid][fid].origem='orcamento';delete S.cotacoes[pid][fid].updated_at;
-  atuDest();
+  atuDest(pid);
   // Debounce save per produto+forn pair
   const key=pid+'_'+fid;
   clearTimeout(saveTimer[key]);
@@ -808,17 +823,13 @@ function setC(pid,fid,k,v){
   document.getElementById('av').innerHTML=alertas.map(function(a){return'<div class="av-box">⏰ '+a+'</div>';}).join('');
 }
 
-function atuDest(){
-  (S.produtos||[]).forEach(p=>{
-    var c=S.cotacoes[p.id]||{};var min=Infinity,mf=null;
-    (S.fornecedores||[]).forEach(f=>{var v=parseFloat(c[f.id]&&c[f.id].preco);if(!isNaN(v)&&v>0&&v<min){min=v;mf=f.id;}});
-    (S.fornecedores||[]).forEach(f=>{
-      var rows=document.querySelectorAll('#tab-cot tbody tr');
-      var ri=S.produtos.findIndex(x=>x.id===p.id);
-      var ci=S.fornecedores.findIndex(x=>x.id===f.id);
-      if(rows[ri]){var ti=2+ci*4;var td=rows[ri].cells[ti];if(td)td.classList.toggle('mp',f.id===mf&&mf!==null);}
-    });
-  });
+// Atualiza o destaque de menor preço só na linha do produto alterado
+function atuDest(pid){
+  var row=document.querySelector('#tab-cot tbody tr[data-pid="'+pid+'"]');
+  if(!row)return;
+  var c=S.cotacoes[pid]||{};var min=Infinity,mf=null;
+  (S.fornecedores||[]).forEach(f=>{var v=parseFloat(c[f.id]&&c[f.id].preco);if(!isNaN(v)&&v>0&&v<min){min=v;mf=f.id;}});
+  row.querySelectorAll('td[data-fid]').forEach(function(td){td.classList.toggle('mp',td.getAttribute('data-fid')===mf);});
 }
 
 // ══ PDF/IMG IA ══
