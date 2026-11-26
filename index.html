@@ -421,7 +421,14 @@ async function sbGetAll(table, params) {
   return todos;
 }
 // Lista da cotacao = todos os produtos que tem preco cadastrado, com o preco mais recente de cada fornecedor
-async function carregarCotacao() {
+// Se já houver um carregamento em andamento, reaproveita (evita baixar tudo 2x ao mesmo tempo)
+let _cotacaoEmCurso = null;
+function carregarCotacao() {
+  if (_cotacaoEmCurso) return _cotacaoEmCurso;
+  _cotacaoEmCurso = _carregarCotacao().finally(function(){ _cotacaoEmCurso = null; });
+  return _cotacaoEmCurso;
+}
+async function _carregarCotacao() {
   const precos = await sbGetAll('cotacao_precos','order=updated_at.asc');
   S.cotacoes = {};
   const ids = new Set();
@@ -431,11 +438,11 @@ async function carregarCotacao() {
     if(p.preco&&p.preco>0) ids.add(p.produto_id);
   });
   const lista = Array.from(ids);
-  let prods = [];
-  for (let i=0; i<lista.length; i+=100) {
-    const lote = await sbGetAll('cotacao_produtos','id=in.('+lista.slice(i,i+100).join(',')+')');
-    prods = prods.concat(lote);
-  }
+  // Lotes de 100 produtos baixados em paralelo (antes era um de cada vez)
+  const lotes = [];
+  for (let i=0; i<lista.length; i+=100) lotes.push(lista.slice(i,i+100));
+  const resultados = await Promise.all(lotes.map(function(l){ return sbGetAll('cotacao_produtos','id=in.('+l.join(',')+')'); }));
+  let prods = [].concat.apply([], resultados);
   prods.sort(function(a,b){return a.nome.localeCompare(b.nome,'pt-BR');});
   S.produtos = prods;
 }
